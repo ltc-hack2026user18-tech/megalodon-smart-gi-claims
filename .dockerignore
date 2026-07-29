@@ -1,0 +1,12 @@
+.git
+.idea
+.vscode
+**/target
+**/node_modules
+apps/web/dist
+**/.DS_Store
+.env
+.env.*
+docs
+progress.md
+README.md

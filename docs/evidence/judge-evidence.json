@@ -1,0 +1,225 @@
+{
+  "capturedAt": "2026-07-29T04:43:13Z",
+  "environment": {
+    "baseUrl": "http://localhost:8080/api/v1",
+    "evidenceClass": "measured prototype",
+    "authMode": "development",
+    "python": "3.13.3",
+    "node": "v24.13.0",
+    "npm": "11.6.2",
+    "docker": "Docker version 29.5.3, build d1c06ef",
+    "dockerCompose": "Docker Compose version v5.1.4",
+    "gitCommit": "4fcb6095e130280b9dc3de637a7b964a52bbc317",
+    "workingTreeDirty": true
+  },
+  "definitions": {
+    "observationToDecisionAverageMilliseconds": "Average finalized_at - created_at for submit_observation operations.",
+    "decisionToSettlementAverageMilliseconds": "Average CLAIM_SETTLED settlement time after THRESHOLD_MET or REVIEW_APPROVED.",
+    "straightThroughRateBasisPoints": "Distinct THRESHOLD_MET policies / distinct automatic observation decisions.",
+    "duplicateRejections": "DUPLICATE_EVENT + REVIEWER_ALREADY_VOTED + DUPLICATE_PAYOUT result rows.",
+    "manualStepsRemovedStraightThrough": "Comparable manual claim-path touchpoints before minus after; documented count, not runtime telemetry."
+  },
+  "scenarioEvidence": {
+    "mode": "clean-reset-seed-verify",
+    "prepared": true,
+    "reset": {
+      "status": "RESET_COMPLETE",
+      "environment": "local",
+      "payoutOutcomes": [
+        "FAILED",
+        "SUCCEEDED"
+      ],
+      "resetAndStartupSeconds": 47.244
+    },
+    "seed": {
+      "status": "SEED_COMPLETE",
+      "policyId": "0190f1d0-8e30-7000-8000-000000000100",
+      "issuance": "FINALIZED",
+      "issuanceReplay": true,
+      "decision": "THRESHOLD_MET",
+      "observationReplay": true,
+      "firstPayout": "FAILED",
+      "failedPayoutReplay": true,
+      "retryPayout": "SUCCEEDED",
+      "successfulPayoutReplay": true,
+      "settlement": "CLAIM_SETTLED"
+    },
+    "verification": {
+      "status": "VERIFIED",
+      "policyId": "0190f1d0-8e30-7000-8000-000000000100",
+      "timelineEntries": 6,
+      "timelineActions": [
+        "ISSUE_POLICY",
+        "SUBMIT_OBSERVATION",
+        "INITIATE_PAYOUT",
+        "RECORD_SETTLEMENT",
+        "INITIATE_PAYOUT",
+        "RECORD_SETTLEMENT"
+      ],
+      "payoutAttempts": 2,
+      "settlementOperations": 2,
+      "auditEvents": 4,
+      "auditActions": [
+        "ISSUE_POLICY",
+        "SUBMIT_OBSERVATION",
+        "RECORD_SETTLEMENT",
+        "RECORD_SETTLEMENT"
+      ]
+    },
+    "exception": {
+      "status": "EXCEPTION_VERIFIED",
+      "policyId": "0190f1d0-8e30-7000-8000-000000000101",
+      "denial": "THRESHOLD_NOT_MET",
+      "duplicate": "DUPLICATE_EVENT",
+      "maker": "REVIEW_APPROVAL_RECORDED",
+      "checker": "REVIEW_APPROVED",
+      "payout": "SUCCEEDED",
+      "documentDigestVerified": true,
+      "ledgerBindingImmutable": true,
+      "onLedgerFields": [
+        "Policy reference and lifecycle state",
+        "Product and rule versions",
+        "Trigger terms and decision outcomes",
+        "Document commitment",
+        "Review votes and settlement status"
+      ],
+      "offLedgerFields": [
+        "Customer identity and KYC evidence",
+        "Legal policy document",
+        "Payment instrument and bank references",
+        "Raw weather or damage evidence",
+        "Operational correlation metadata"
+      ]
+    }
+  },
+  "products": [
+    {
+      "productVersion": "weather-income-shield@1",
+      "displayName": "Weather Income Shield \u2014 Standard",
+      "insuranceCategory": "Parametric income protection",
+      "useCase": "Fixed benefit for weather-exposed income after a qualifying heavy-rain event.",
+      "triggerType": "RAINFALL_AT_OR_ABOVE",
+      "triggerUnit": "mm",
+      "triggerThreshold": 50,
+      "supportedLocationBuckets": [
+        "location:blr-zone-1",
+        "location:blr-zone-100",
+        "location:coastal-high"
+      ],
+      "currency": "INR",
+      "minimumBenefitMinorUnits": 100000,
+      "maximumBenefitMinorUnits": 10000000,
+      "maximumCoverDurationDays": 28,
+      "ruleVersion": "rainfall-at-or-above@1",
+      "basisRiskNotice": "Payment follows the configured rainfall event, so actual income loss may differ."
+    },
+    {
+      "productVersion": "weather-income-shield-enhanced@1",
+      "displayName": "Weather Income Shield \u2014 Enhanced",
+      "insuranceCategory": "Parametric income protection",
+      "useCase": "Higher fixed benefit, with cover starting at a lower rainfall level than Standard.",
+      "triggerType": "RAINFALL_AT_OR_ABOVE",
+      "triggerUnit": "mm",
+      "triggerThreshold": 40,
+      "supportedLocationBuckets": [
+        "location:blr-zone-1",
+        "location:blr-zone-100",
+        "location:coastal-high"
+      ],
+      "currency": "INR",
+      "minimumBenefitMinorUnits": 100000,
+      "maximumBenefitMinorUnits": 20000000,
+      "maximumCoverDurationDays": 28,
+      "ruleVersion": "rainfall-at-or-above@1",
+      "basisRiskNotice": "Payment follows the configured rainfall event, so actual income loss may differ."
+    },
+    {
+      "productVersion": "home-flood-event-cover@1",
+      "displayName": "Home Flood Event Cover",
+      "insuranceCategory": "Parametric household event cover",
+      "useCase": "Fixed benefit after a qualifying heavy-rain event; property damage is not assessed.",
+      "triggerType": "RAINFALL_AT_OR_ABOVE",
+      "triggerUnit": "mm",
+      "triggerThreshold": 80,
+      "supportedLocationBuckets": [
+        "location:blr-zone-1",
+        "location:blr-zone-100",
+        "location:coastal-high"
+      ],
+      "currency": "INR",
+      "minimumBenefitMinorUnits": 100000,
+      "maximumBenefitMinorUnits": 10000000,
+      "maximumCoverDurationDays": 28,
+      "ruleVersion": "rainfall-at-or-above@1",
+      "basisRiskNotice": "Payment follows the configured rainfall event and does not assess flood or property damage."
+    },
+    {
+      "productVersion": "weather-income-shield-comprehensive@1",
+      "displayName": "Weather Income Shield \u2014 Comprehensive",
+      "insuranceCategory": "Parametric income protection",
+      "useCase": "Our highest fixed benefit, with cover starting at the lowest rainfall level.",
+      "triggerType": "RAINFALL_AT_OR_ABOVE",
+      "triggerUnit": "mm",
+      "triggerThreshold": 30,
+      "supportedLocationBuckets": [
+        "location:blr-zone-1",
+        "location:blr-zone-100",
+        "location:coastal-high"
+      ],
+      "currency": "INR",
+      "minimumBenefitMinorUnits": 100000,
+      "maximumBenefitMinorUnits": 30000000,
+      "maximumCoverDurationDays": 28,
+      "ruleVersion": "rainfall-at-or-above@1",
+      "basisRiskNotice": "Payment follows the configured rainfall event, so actual income loss may differ."
+    }
+  ],
+  "metrics": {
+    "policies": 2,
+    "finalizedOperations": 10,
+    "rejectedOperations": 1,
+    "pendingOperations": 0,
+    "authorizedClaims": 1,
+    "deniedClaims": 1,
+    "reviewRequests": 1,
+    "reviewDecisions": 2,
+    "payoutAttempts": 3,
+    "successfulPayouts": 2,
+    "failedPayouts": 1,
+    "duplicateRejections": 1,
+    "observationToDecisionAverageMilliseconds": 4,
+    "decisionToSettlementAverageMilliseconds": 87,
+    "uniqueObservationClaims": 2,
+    "straightThroughEligibleClaims": 1,
+    "straightThroughRateBasisPoints": 5000,
+    "measuredAt": "2026-07-29T04:43:13.432295710Z"
+  },
+  "platform": {
+    "service": "smart-gi-claims-api",
+    "status": "AVAILABLE",
+    "checkedAt": "2026-07-29T04:43:13.460859837Z"
+  },
+  "manualStepsRemovedStraightThrough": {
+    "evidenceClass": "measured prototype",
+    "measurementMethod": "Documented count of manual touchpoints in comparable claim paths; not runtime telemetry.",
+    "beforeManualTouchpoints": [
+      "customer submits FNOL",
+      "customer uploads evidence",
+      "insurer assigns an adjuster",
+      "adjuster or insurer manually adjudicates",
+      "customer or operations chases payment instruction"
+    ],
+    "afterManualTouchpoints": [
+      "payout operator initiates the approved payment"
+    ],
+    "automatedPrototypeSteps": [
+      "weather oracle submits the observation",
+      "configured rule records the claim decision",
+      "platform records payout outcome and settlement"
+    ],
+    "manualTouchpointsBefore": 5,
+    "manualTouchpointsAfter": 1,
+    "manualTouchpointsRemoved": 4,
+    "source": "phase2/docs/prototype-outcomes.md"
+  }
+}

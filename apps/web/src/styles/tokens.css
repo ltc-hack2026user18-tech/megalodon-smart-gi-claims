@@ -1,0 +1,69 @@
+:root {
+  color-scheme: light;
+
+  --color-page: #f1f1f1;
+  --color-surface: #ffffff;
+  --color-surface-subtle: #f8f8f8;
+  --color-surface-strong: #024731;
+
+  --color-brand-bright: #11b67a;
+  --color-brand-primary: #006a4d;
+  --color-brand-deep: #024731;
+  --color-brand-accent: #0be248;
+  --color-brand-soft: #c7ffc6;
+
+  --color-text: #000000;
+  --color-text-subdued: #505050;
+  /* Darker than design-pack #767676 so muted text meets WCAG 2.2 AA on #f1f1f1 surfaces */
+  --color-text-muted: #595959;
+  --color-text-inverse: #ffffff;
+  --color-border: #767676;
+  --color-border-subtle: #c9c9c9;
+
+  --color-action-primary: #000000;
+  --color-action-primary-text: #ffffff;
+  --color-action-accent: #007c56;
+
+  --color-success: #007c56;
+  --color-success-icon: #10a870;
+  --color-success-surface: #f6f9f5;
+  --color-warning: #a64b00;
+  --color-warning-icon: #e66d00;
+  --color-warning-surface: #fff7e8;
+  --color-critical: #b20c28;
+  --color-critical-icon: #db0f30;
+  --color-critical-surface: #fff6f5;
+  --color-information: #1f56ba;
+  --color-information-icon: #276ae6;
+  --color-information-surface: #f8f8ff;
+
+  --color-focus-inner: #ffffff;
+  --color-focus-outer: #000000;
+
+  --font-display: "GT Ultra Median", system-ui, sans-serif;
+  --font-body: "GT Ultra Standard", system-ui, sans-serif;
+
+  --text-xs: 0.875rem;
+  --text-sm: 1rem;
+  --text-md: 1.125rem;
+  --text-lg: 1.25rem;
+  --heading-sm: 1.5rem;
+  --heading-md: 2rem;
+  --heading-lg: 2.5rem;
+  --heading-xl: 3rem;
+
+  --space-01: 0.25rem;
+  --space-02: 0.5rem;
+  --space-03: 0.75rem;
+  --space-04: 1rem;
+  --space-05: 1.5rem;
+  --space-06: 2rem;
+  --space-07: 2.5rem;
+  --space-08: 3rem;
+  --space-09: 4rem;
+  --space-10: 6rem;
+
+  --radius-sm: 0.25rem;
+  --radius-md: 0.5rem;
+  --focus-ring: 0 0 0 2px var(--color-focus-inner), 0 0 0 4px var(--color-focus-outer);
+}

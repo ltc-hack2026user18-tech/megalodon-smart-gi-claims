@@ -1,0 +1,20 @@
+spring:
+  application:
+    name: smart-gi-claims-migrations
+  datasource:
+    url: ${DATABASE_MIGRATION_URL}
+    username: ${DATABASE_MIGRATION_USERNAME}
+    password: ${DATABASE_MIGRATION_PASSWORD}
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    validate-migration-naming: true
+  main:
+    banner-mode: "off"
+
+logging:
+  level:
+    root: ${LOG_LEVEL:INFO}
+  structured:
+    format:
+      console: ${LOG_FORMAT:ecs}

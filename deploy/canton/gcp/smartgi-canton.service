@@ -1,0 +1,17 @@
+[Unit]
+Description=Smart GI Claims Canton runtime
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/etc/default/smartgi-canton
+ExecStart=/var/lib/smartgi-canton/runtime/start-canton.sh
+ExecStop=/usr/bin/docker stop smartgi-canton smartgi-canton-postgres
+TimeoutStartSec=300
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Weather Income Shield">
+  <rect width="512" height="512" fill="#024731"/>
+  <path d="M256 150c-56 0-102 42-108 95a6 6 0 0 0 8 7l94-26v145a23 23 0 0 1-46 0 6 6 0 0 0-13 0 36 36 0 0 0 72 0V226l94 26a6 6 0 0 0 8-7c-6-53-52-95-109-95z" fill="#11b67a"/>
+  <circle cx="256" cy="169" r="13" fill="#c7ffc6"/>
+</svg>

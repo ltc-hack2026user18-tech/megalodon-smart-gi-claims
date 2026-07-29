@@ -1,0 +1,367 @@
+module SmartGI.Policy where
+
+data PolicyStatus
+  = Active
+  | Claimed
+  | Cancelled
+  | ClaimInProgress
+  deriving (Eq, Show)
+
+data ClaimDecision
+  = ClaimAuthorized
+  | ClaimDenied
+  | ManualReviewRequired
+  | ReviewApproved
+  | ReviewDenied
+  deriving (Eq, Show)
+
+data DecisionReason
+  = ThresholdMet
+  | ThresholdNotMet
+  | OutsideCoverWindow
+  | ManualReviewRequiredReason
+  | ReviewApprovalRecorded
+  | ReviewApprovedReason
+  | ReviewDeniedReason
+  | PayoutFailedReason
+  | ClaimSettledReason
+  deriving (Eq, Show)
+
+data PayoutStatus
+  = NotRequested
+  | PayoutFailed
+  | ClaimSettled
+  deriving (Eq, Show)
+
+partiesFromOptional : Optional [Party] -> [Party]
+partiesFromOptional value = case value of
+  None -> []
+  Some parties -> parties
+
+partyFromOptional : Optional Party -> [Party]
+partyFromOptional value = case value of
+  None -> []
+  Some party -> [party]
+
+template OracleObservation
+  with
+    oracle : Party
+    issuer : Party
+    eventId : Text
+    observedAt : Time
+    locationCommitment : Text
+    rainfallMillimetres : Int
+    sourceHash : Text
+  where
+    signatory oracle
+    observer issuer
+
+    ensure
+      eventId /= ""
+        && rainfallMillimetres >= 0
+        && sourceHash /= ""
+
+template ClaimDecisionRecord
+  with
+    issuer : Party
+    policyholder : Party
+    oracle : Party
+    policyId : Text
+    eventId : Text
+    observedAt : Time
+    rainfallMillimetres : Int
+    sourceHash : Text
+    claimDecision : ClaimDecision
+    decisionReason : DecisionReason
+    payoutAmountMinorUnits : Int
+  where
+    signatory issuer
+    observer policyholder
+
+    ensure payoutAmountMinorUnits >= 0
+
+data EvaluateObservationResult = EvaluateObservationResult
+  with
+    policyCid : ContractId DigitalPolicyAsset
+    decisionCid : ContractId ClaimDecisionRecord
+
+template ReviewRequestRecord
+  with
+    issuer : Party
+    policyholder : Party
+    reviewers : [Party]
+    policyId : Text
+    reviewId : Text
+    reasonHash : Text
+    requestedAt : Time
+  where
+    signatory policyholder
+    observer issuer, reviewers
+
+template ReviewDecisionRecord
+  with
+    issuer : Party
+    policyholder : Party
+    reviewers : [Party]
+    policyId : Text
+    reviewId : Text
+    reviewer : Party
+    approved : Bool
+    reasonHash : Text
+    decidedAt : Time
+    claimDecision : ClaimDecision
+    decisionReason : DecisionReason
+  where
+    signatory reviewer
+    observer issuer, policyholder, reviewers
+
+template SettlementRecord
+  with
+    issuer : Party
+    policyholder : Party
+    operator : Party
+    policyId : Text
+    payoutId : Text
+    succeeded : Bool
+    referenceHash : Text
+    recordedAt : Time
+    payoutStatus : PayoutStatus
+  where
+    signatory operator
+    observer issuer, policyholder
+
+data RequestReviewResult = RequestReviewResult
+  with
+    policyCid : ContractId DigitalPolicyAsset
+    reviewCid : ContractId ReviewRequestRecord
+
+data SubmitReviewDecisionResult = SubmitReviewDecisionResult
+  with
+    policyCid : ContractId DigitalPolicyAsset
+    decisionCid : ContractId ReviewDecisionRecord
+
+data RecordSettlementResult = RecordSettlementResult
+  with
+    policyCid : ContractId DigitalPolicyAsset
+    settlementCid : ContractId SettlementRecord
+
+template DigitalPolicyAsset
+  with
+    issuer : Party
+    policyholder : Party
+    policyId : Text
+    productVersion : Text
+    coverStartsAt : Time
+    coverEndsAt : Time
+    locationCommitment : Text
+    rainfallThresholdMillimetres : Int
+    payoutCapMinorUnits : Int
+    metadataHash : Text
+    status : PolicyStatus
+    oracle : Optional Party
+    processedEventIds : Optional [Text]
+    reviewers : Optional [Party]
+    payoutOperator : Optional Party
+    claimDecision : Optional ClaimDecision
+    decisionReason : Optional DecisionReason
+    activeReviewId : Optional Text
+    reviewVoters : Optional [Party]
+    processedPayoutIds : Optional [Text]
+    payoutStatus : Optional PayoutStatus
+    settlementReferenceHash : Optional Text
+  where
+    signatory issuer
+    observer policyholder, partiesFromOptional reviewers, partyFromOptional payoutOperator
+
+    ensure
+      coverStartsAt < coverEndsAt
+        && rainfallThresholdMillimetres >= 0
+        && payoutCapMinorUnits > 0
+
+    choice EvaluateObservation : EvaluateObservationResult
+      with
+        observationCid : ContractId OracleObservation
+      controller issuer
+      do
+        observation <- fetch observationCid
+        configuredOracle <- case oracle of
+          None -> abort "policy oracle is not configured"
+          Some party -> pure party
+        let processedEvents = case processedEventIds of
+              None -> []
+              Some eventIds -> eventIds
+        assertMsg "observation oracle does not match policy oracle" $
+          observation.oracle == configuredOracle
+        assertMsg "observation issuer does not match policy issuer" $
+          observation.issuer == issuer
+        assertMsg "observation location does not match policy location" $
+          observation.locationCommitment == locationCommitment
+        assertMsg "policy is not active" $ status == Active
+        assertMsg "weather event was already processed" $
+          not $ elem observation.eventId processedEvents
+
+        let insideCoverWindow =
+              observation.observedAt >= coverStartsAt
+                && observation.observedAt <= coverEndsAt
+        let (nextDecision, nextReason, payoutAmountMinorUnits, nextStatus) =
+              if not insideCoverWindow then
+                (ClaimDenied, OutsideCoverWindow, 0, Active)
+              else if observation.rainfallMillimetres >= rainfallThresholdMillimetres then
+                (ClaimAuthorized, ThresholdMet, payoutCapMinorUnits, ClaimInProgress)
+              else
+                (ClaimDenied, ThresholdNotMet, 0, Active)
+
+        policyCid <- create this with
+          status = nextStatus
+          processedEventIds = Some (observation.eventId :: processedEvents)
+          claimDecision = Some nextDecision
+          decisionReason = Some nextReason
+          payoutStatus = Some NotRequested
+        decisionCid <- create ClaimDecisionRecord with
+          issuer
+          policyholder
+          oracle = configuredOracle
+          policyId
+          eventId = observation.eventId
+          observedAt = observation.observedAt
+          rainfallMillimetres = observation.rainfallMillimetres
+          sourceHash = observation.sourceHash
+          claimDecision = nextDecision
+          decisionReason = nextReason
+          payoutAmountMinorUnits
+        pure EvaluateObservationResult with policyCid; decisionCid
+
+    choice RequestReview : RequestReviewResult
+      with
+        reviewId : Text
+        reasonHash : Text
+        requestedAt : Time
+      controller policyholder
+      do
+        configuredReviewers <- case reviewers of
+          None -> abort "policy reviewers are not configured"
+          Some parties -> pure parties
+        assertMsg "review requires at least two configured reviewers" $
+          length configuredReviewers >= 2
+        assertMsg "only a denied claim can be reviewed" $
+          claimDecision == Some ClaimDenied
+        assertMsg "review was already requested" $ activeReviewId == None
+        assertMsg "review ID must not be empty" $ reviewId /= ""
+        assertMsg "review reason hash must not be empty" $ reasonHash /= ""
+
+        policyCid <- create this with
+          status = ClaimInProgress
+          claimDecision = Some ManualReviewRequired
+          decisionReason = Some ManualReviewRequiredReason
+          activeReviewId = Some reviewId
+          reviewVoters = Some []
+          payoutStatus = Some NotRequested
+        reviewCid <- create ReviewRequestRecord with
+          issuer
+          policyholder
+          reviewers = configuredReviewers
+          policyId
+          reviewId
+          reasonHash
+          requestedAt
+        pure RequestReviewResult with policyCid; reviewCid
+
+    choice SubmitReviewDecision : SubmitReviewDecisionResult
+      with
+        reviewId : Text
+        reviewer : Party
+        approved : Bool
+        reasonHash : Text
+        decidedAt : Time
+      controller reviewer
+      do
+        configuredReviewers <- case reviewers of
+          None -> abort "policy reviewers are not configured"
+          Some parties -> pure parties
+        let voters = case reviewVoters of
+              None -> []
+              Some parties -> parties
+        assertMsg "reviewer is not configured for this policy" $
+          elem reviewer configuredReviewers
+        assertMsg "review is not pending" $
+          claimDecision == Some ManualReviewRequired
+        assertMsg "review ID does not match the active review" $
+          activeReviewId == Some reviewId
+        assertMsg "reviewer already voted" $ not $ elem reviewer voters
+        assertMsg "review reason hash must not be empty" $ reasonHash /= ""
+
+        let votersWithReviewer = reviewer :: voters
+        let (nextStatus, nextDecision, nextReason, nextReviewId) =
+              if not approved then
+                (Active, ReviewDenied, ReviewDeniedReason, None)
+              else if length votersWithReviewer >= 2 then
+                (ClaimInProgress, ReviewApproved, ReviewApprovedReason, None)
+              else
+                (ClaimInProgress, ManualReviewRequired, ReviewApprovalRecorded, Some reviewId)
+
+        policyCid <- create this with
+          status = nextStatus
+          claimDecision = Some nextDecision
+          decisionReason = Some nextReason
+          activeReviewId = nextReviewId
+          reviewVoters = Some votersWithReviewer
+        decisionCid <- create ReviewDecisionRecord with
+          issuer
+          policyholder
+          reviewers = configuredReviewers
+          policyId
+          reviewId
+          reviewer
+          approved
+          reasonHash
+          decidedAt
+          claimDecision = nextDecision
+          decisionReason = nextReason
+        pure SubmitReviewDecisionResult with policyCid; decisionCid
+
+    choice RecordSettlement : RecordSettlementResult
+      with
+        payoutId : Text
+        operator : Party
+        succeeded : Bool
+        referenceHash : Text
+        recordedAt : Time
+      controller operator
+      do
+        configuredOperator <- case payoutOperator of
+          None -> abort "policy payout operator is not configured"
+          Some party -> pure party
+        let payoutIds = case processedPayoutIds of
+              None -> []
+              Some identifiers -> identifiers
+        let eligibleClaim =
+              claimDecision == Some ClaimAuthorized
+                || claimDecision == Some ReviewApproved
+        assertMsg "payout operator is not configured for this policy" $
+          operator == configuredOperator
+        assertMsg "claim is not eligible for settlement" $ eligibleClaim
+        assertMsg "claim is already settled" $ payoutStatus /= Some ClaimSettled
+        assertMsg "payout was already processed" $ not $ elem payoutId payoutIds
+        assertMsg "payout ID must not be empty" $ payoutId /= ""
+        assertMsg "settlement reference hash must not be empty" $ referenceHash /= ""
+
+        let nextPayoutStatus = if succeeded then ClaimSettled else PayoutFailed
+        let nextPolicyStatus = if succeeded then Claimed else ClaimInProgress
+        let nextReason = if succeeded then ClaimSettledReason else PayoutFailedReason
+        policyCid <- create this with
+          status = nextPolicyStatus
+          decisionReason = Some nextReason
+          processedPayoutIds = Some (payoutId :: payoutIds)
+          payoutStatus = Some nextPayoutStatus
+          settlementReferenceHash = Some referenceHash
+        settlementCid <- create SettlementRecord with
+          issuer
+          policyholder
+          operator
+          policyId
+          payoutId
+          succeeded
+          referenceHash
+          recordedAt
+          payoutStatus = nextPayoutStatus
+        pure RecordSettlementResult with policyCid; settlementCid

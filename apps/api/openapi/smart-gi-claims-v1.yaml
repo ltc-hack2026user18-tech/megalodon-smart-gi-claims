@@ -1,0 +1,1573 @@
+openapi: 3.1.0
+info:
+  title: Smart GI Claims API
+  version: 0.1.0
+  description: Versioned headless API contract for Smart GI Claims.
+servers:
+  - url: /api/v1
+paths:
+  /platform:
+    get:
+      operationId: getPlatformStatus
+      summary: Return API availability and build identity.
+      responses:
+        "200":
+          description: API is available.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformStatus"
+  /products:
+    get:
+      operationId: listActiveProducts
+      summary: Return active customer-safe parametric product definitions.
+      responses:
+        "200":
+          description: Active products and their immutable quoting constraints.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Product"
+  /quotes:
+    post:
+      operationId: createQuote
+      summary: Return a persisted deterministic Weather Income Shield quote.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateQuoteRequest"
+      responses:
+        "200":
+          description: Exact quote including pricing factors, tax, and expiry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Quote"
+        "400":
+          description: Validation failed or the location bucket is unsupported.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: The idempotency key was reused with different quote inputs.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /onboarding:
+    post:
+      operationId: completeSyntheticOnboarding
+      summary: Complete synthetic KYC, consent, premium payment, and payout-instrument selection.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompleteOnboardingRequest"
+      responses:
+        "200":
+          description: The policyholder is ready for policy issuance.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Onboarding"
+        "400":
+          description: Validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: The quote is unavailable to this actor.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: The quote expired or the idempotency key conflicts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /oracle/observations/resolve:
+    post:
+      operationId: resolveWeatherObservation
+      summary: Normalize weather data through the configured simulator or Open-Meteo provider.
+      parameters:
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResolveWeatherRequest"
+      responses:
+        "200":
+          description: Normalized observation; coordinates and raw payload are not persisted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResolvedWeatherObservation"
+        "400":
+          description: Coordinates or date are invalid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A claims operator or platform administrator is required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /purchases:
+    post:
+      operationId: purchasePolicy
+      summary: Issue a policy from an owned, completed synthetic onboarding session.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PurchasePolicyRequest"
+      responses:
+        "202":
+          description: The quote-bound policy issuance result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyIssuance"
+        "400":
+          description: Validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Onboarding is unavailable to this actor.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Purchase state or idempotency conflict.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /operations/metrics:
+    get:
+      operationId: getOperationsMetrics
+      summary: Return aggregate operational, claim, review, payout, latency, and deduplication evidence.
+      parameters:
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      responses:
+        "200":
+          description: Durable operational evidence measured from PostgreSQL.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OperationsMetrics"
+        "403":
+          description: A claims operator or platform administrator is required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /operations/work-items:
+    get:
+      operationId: listOperationsWorkItems
+      summary: Return a bounded privileged work queue for reviews, payout retries, pauses, and pending operations.
+      parameters:
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+        - name: type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [REVIEW, PAYOUT_RETRY, AUTOMATION_PAUSED, PENDING_OPERATION]
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        "200":
+          description: Cursor-paginated work-item summaries without PII or raw ledger payloads.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OperationsWorkItemPage"
+        "403":
+          description: A workforce actor is required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /operations/policies/{policyId}/integrity:
+    get:
+      operationId: getPolicyIntegrity
+      summary: Return privileged, privacy-safe evidence for a governed policy asset.
+      parameters:
+        - $ref: "#/components/parameters/PolicyId"
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      responses:
+        "200":
+          description: Immutable binding, rule, document commitment, lifecycle, and data-boundary evidence without raw ledger identifiers.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyIntegrity"
+        "403":
+          description: A security auditor or platform administrator is required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Policy evidence was not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /policies:
+    get:
+      operationId: listOwnedPolicies
+      summary: Return owned Weather Income Shield policy summaries for the calling policyholder.
+      parameters:
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        "200":
+          description: Cursor-paginated owner-scoped policy summaries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicySummaryPage"
+        "400":
+          description: Actor or pagination input was invalid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+    post:
+      operationId: issuePolicy
+      summary: Issue a governed Weather Income Shield policy.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePolicyRequest"
+      responses:
+        "202":
+          description: Policy issuance was accepted and its ledger operation is reported.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyIssuance"
+        "400":
+          description: Request validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Idempotency key or policy identity conflicts with prior issuance.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /policies/{policyId}:
+    get:
+      operationId: getPolicyState
+      summary: Return the latest governed policy and claim state.
+      parameters:
+        - $ref: "#/components/parameters/PolicyId"
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      responses:
+        "200":
+          description: Latest governed state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyState"
+        "404":
+          description: Policy was not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /policies/{policyId}/document:
+    get:
+      operationId: downloadPolicyDocument
+      summary: Download the immutable off-ledger policy PDF committed by hash at issuance.
+      parameters:
+        - $ref: "#/components/parameters/PolicyId"
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      responses:
+        "200":
+          description: Policy PDF with SHA-256 digest headers.
+          headers:
+            Digest:
+              schema:
+                type: string
+            X-Document-SHA256:
+              schema:
+                type: string
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "404":
+          description: Policy or document was not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /policies/{policyId}/observations:
+    post:
+      operationId: submitWeatherObservation
+      summary: Submit a normalized weather observation for deterministic evaluation.
+      parameters:
+        - $ref: "#/components/parameters/PolicyId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubmitObservationRequest"
+      responses:
+        "202":
+          description: Observation was finalized or rejected by governed rules.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObservationDecision"
+        "400":
+          description: Request validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Policy was not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A trusted oracle, claims operator, or platform administrator is required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Idempotency conflict or invalid policy state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /policies/{policyId}/timeline:
+    get:
+      operationId: getPolicyTimeline
+      summary: Return the chronological operational and payout timeline for a policy.
+      parameters:
+        - $ref: "#/components/parameters/PolicyId"
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      responses:
+        "200":
+          description: Chronological policy timeline without request hashes or idempotency keys.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyTimeline"
+        "404":
+          description: Policy was not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /policies/{policyId}/notifications:
+    get:
+      operationId: getPolicyNotifications
+      summary: Return plain-language simulated SMS and WhatsApp notification history.
+      parameters:
+        - $ref: "#/components/parameters/PolicyId"
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      responses:
+        "200":
+          description: Pseudonymous notification history projected from the durable timeline.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyNotifications"
+        "404":
+          description: Policy was not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /policies/{policyId}/automation:
+    get:
+      operationId: getPolicyAutomation
+      summary: Return whether automatic claim evaluation is paused.
+      parameters:
+        - $ref: "#/components/parameters/PolicyId"
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      responses:
+        "200":
+          description: Current operational automation state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyAutomation"
+        "404":
+          description: Policy was not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /policies/{policyId}/automation/pause:
+    post:
+      operationId: pausePolicyAutomation
+      summary: Pause new automatic weather-claim evaluations for a policy.
+      parameters:
+        - $ref: "#/components/parameters/PolicyId"
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeAutomationRequest"
+      responses:
+        "200":
+          description: Automation is paused and the change is audited.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyAutomation"
+        "403":
+          description: A claims operator or platform administrator is required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /policies/{policyId}/automation/resume:
+    post:
+      operationId: resumePolicyAutomation
+      summary: Resume automatic weather-claim evaluations for a policy.
+      parameters:
+        - $ref: "#/components/parameters/PolicyId"
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeAutomationRequest"
+      responses:
+        "200":
+          description: Automation is active and the change is audited.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyAutomation"
+        "403":
+          description: A claims operator or platform administrator is required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /policies/{policyId}/audit-events:
+    get:
+      operationId: exportPolicyAuditEvents
+      summary: Export immutable policy audit evidence for an authorized auditor.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/PolicyId"
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      responses:
+        "200":
+          description: Chronological attributable audit evidence.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyAudit"
+        "403":
+          description: The actor lacks audit access.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Policy was not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /policies/{policyId}/reviews:
+    post:
+      operationId: requestClaimReview
+      summary: Request controlled review of an eligible denied claim.
+      parameters:
+        - $ref: "#/components/parameters/PolicyId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RequestReviewRequest"
+      responses:
+        "202":
+          description: Review request was finalized or rejected by governed rules.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReviewOperation"
+        "400":
+          description: Request validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Policy was not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A payout operator or platform administrator is required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Idempotency conflict or claim is not eligible for review.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /policies/{policyId}/reviews/{reviewId}/decisions:
+    post:
+      operationId: submitReviewDecision
+      summary: Submit one authorized maker-checker review decision.
+      parameters:
+        - $ref: "#/components/parameters/PolicyId"
+        - $ref: "#/components/parameters/ReviewId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubmitReviewDecisionRequest"
+      responses:
+        "202":
+          description: Review vote was finalized or rejected by governed rules.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReviewOperation"
+        "400":
+          description: Request validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Policy or review was not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Idempotency conflict or review is not pending.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /policies/{policyId}/payouts:
+    post:
+      operationId: initiatePayout
+      summary: Initiate an authorized claim payout and record its ledger settlement.
+      parameters:
+        - $ref: "#/components/parameters/PolicyId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/DevelopmentActorRef"
+      responses:
+        "202":
+          description: Provider outcome and settlement ledger state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PayoutOperation"
+        "400":
+          description: Request validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Policy was not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Idempotency conflict or claim is not eligible for payout.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    PolicyId:
+      name: policyId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ReviewId:
+      name: reviewId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    DevelopmentActorRef:
+      name: X-Actor-Ref
+      in: header
+      required: false
+      description: Development-only actor identity. OIDC deployments derive identity from the token and ignore this header.
+      schema:
+        type: string
+        minLength: 1
+  schemas:
+    PlatformStatus:
+      type: object
+      additionalProperties: false
+      required:
+        - service
+        - status
+        - checkedAt
+      properties:
+        service:
+          type: string
+        status:
+          type: string
+          enum:
+            - AVAILABLE
+        checkedAt:
+          type: string
+          format: date-time
+    CreateQuoteRequest:
+      type: object
+      additionalProperties: false
+      required: [productVersion, locationBucket, coverStartsAt, coverEndsAt, benefitMinorUnits]
+      properties:
+        productVersion:
+          type: string
+          minLength: 1
+        locationBucket:
+          type: string
+          minLength: 1
+        coverStartsAt:
+          type: string
+          format: date-time
+        coverEndsAt:
+          type: string
+          format: date-time
+        benefitMinorUnits:
+          type: integer
+          format: int64
+          minimum: 1
+    Product:
+      type: object
+      additionalProperties: false
+      required: [productVersion, displayName, insuranceCategory, useCase, triggerType, triggerUnit, triggerThreshold, supportedLocationBuckets, currency, minimumBenefitMinorUnits, maximumBenefitMinorUnits, maximumCoverDurationDays, ruleVersion, basisRiskNotice]
+      properties:
+        productVersion:
+          type: string
+        displayName:
+          type: string
+        insuranceCategory:
+          type: string
+        useCase:
+          type: string
+        triggerType:
+          type: string
+          enum: [RAINFALL_AT_OR_ABOVE]
+        triggerUnit:
+          type: string
+        triggerThreshold:
+          type: integer
+          minimum: 0
+        supportedLocationBuckets:
+          type: array
+          minItems: 1
+          items:
+            type: string
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        minimumBenefitMinorUnits:
+          type: integer
+          format: int64
+          minimum: 1
+        maximumBenefitMinorUnits:
+          type: integer
+          format: int64
+          minimum: 1
+        maximumCoverDurationDays:
+          type: integer
+          format: int64
+          minimum: 1
+        ruleVersion:
+          type: string
+        basisRiskNotice:
+          type: string
+    Quote:
+      type: object
+      additionalProperties: false
+      required: [quoteId, productVersion, productDisplayName, ruleVersion, triggerType, triggerUnit, triggerThreshold, basisRiskNotice, locationBucket, coverStartsAt, coverEndsAt, currency, benefitMinorUnits, weeklyRateBasisPoints, coverageBlocks, basePremiumMinorUnits, taxMinorUnits, totalPremiumMinorUnits, quotedAt, expiresAt]
+      properties:
+        quoteId:
+          type: string
+          format: uuid
+        productVersion:
+          type: string
+        productDisplayName:
+          type: string
+        ruleVersion:
+          type: string
+        triggerType:
+          type: string
+          enum: [RAINFALL_AT_OR_ABOVE]
+        triggerUnit:
+          type: string
+        triggerThreshold:
+          type: integer
+          minimum: 0
+        basisRiskNotice:
+          type: string
+        locationBucket:
+          type: string
+        coverStartsAt:
+          type: string
+          format: date-time
+        coverEndsAt:
+          type: string
+          format: date-time
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        benefitMinorUnits:
+          type: integer
+          format: int64
+        weeklyRateBasisPoints:
+          type: integer
+          minimum: 1
+        coverageBlocks:
+          type: integer
+          minimum: 1
+        basePremiumMinorUnits:
+          type: integer
+          format: int64
+        taxMinorUnits:
+          type: integer
+          format: int64
+        totalPremiumMinorUnits:
+          type: integer
+          format: int64
+        quotedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+    CompleteOnboardingRequest:
+      type: object
+      additionalProperties: false
+      required: [quoteId, consentVersion, consentHash, payoutInstrumentTokenHash]
+      properties:
+        quoteId:
+          type: string
+          format: uuid
+        consentVersion:
+          type: string
+          minLength: 1
+        consentHash:
+          type: string
+          pattern: "^sha256:.+$"
+        payoutInstrumentTokenHash:
+          type: string
+          pattern: "^sha256:.+$"
+    Onboarding:
+      type: object
+      additionalProperties: false
+      required: [onboardingId, quoteId, kycStatus, consentVersion, premiumStatus, premiumCurrency, premiumMinorUnits, premiumReference, state, completedAt]
+      properties:
+        onboardingId:
+          type: string
+          format: uuid
+        quoteId:
+          type: string
+          format: uuid
+        kycStatus:
+          type: string
+          enum: [PASSED]
+        consentVersion:
+          type: string
+        premiumStatus:
+          type: string
+          enum: [SUCCEEDED]
+        premiumCurrency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        premiumMinorUnits:
+          type: integer
+          format: int64
+          minimum: 1
+        premiumReference:
+          type: string
+        state:
+          type: string
+          enum: [READY_FOR_POLICY_ISSUANCE]
+        completedAt:
+          type: string
+          format: date-time
+    ResolveWeatherRequest:
+      type: object
+      additionalProperties: false
+      required: [latitude, longitude, date]
+      properties:
+        latitude:
+          type: number
+          minimum: -90
+          maximum: 90
+        longitude:
+          type: number
+          minimum: -180
+          maximum: 180
+        date:
+          type: string
+          format: date
+    ResolvedWeatherObservation:
+      type: object
+      additionalProperties: false
+      required: [provider, eventId, observedAt, rainfallMillimetres, sourceHash]
+      properties:
+        provider:
+          type: string
+          enum: [SIMULATOR, OPEN_METEO]
+        eventId:
+          type: string
+        observedAt:
+          type: string
+          format: date-time
+        rainfallMillimetres:
+          type: integer
+          minimum: 0
+        sourceHash:
+          type: string
+          pattern: "^sha256:.+$"
+    PurchasePolicyRequest:
+      type: object
+      additionalProperties: false
+      required: [onboardingId, policyId]
+      properties:
+        onboardingId:
+          type: string
+          format: uuid
+        policyId:
+          type: string
+          format: uuid
+    CreatePolicyRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - policyId
+        - productVersion
+        - coverStartsAt
+        - coverEndsAt
+        - locationCommitment
+        - rainfallThresholdMillimetres
+        - payoutCapMinorUnits
+        - metadataHash
+      properties:
+        policyId:
+          type: string
+          format: uuid
+        productVersion:
+          type: string
+          minLength: 1
+        coverStartsAt:
+          type: string
+          format: date-time
+        coverEndsAt:
+          type: string
+          format: date-time
+        locationCommitment:
+          type: string
+          minLength: 1
+        rainfallThresholdMillimetres:
+          type: integer
+          minimum: 0
+        payoutCapMinorUnits:
+          type: integer
+          format: int64
+          minimum: 0
+        metadataHash:
+          type: string
+          minLength: 1
+    PolicyIssuance:
+      type: object
+      additionalProperties: false
+      required:
+        - operationId
+        - policyId
+        - ledgerOperationRef
+        - state
+      properties:
+        operationId:
+          type: string
+          format: uuid
+        policyId:
+          type: string
+          format: uuid
+        ledgerOperationRef:
+          type: string
+        state:
+          type: string
+          enum: [PREPARED, SUBMITTED, FINALIZED, REJECTED, UNKNOWN]
+        ledgerPolicyRef:
+          type: [string, "null"]
+        reasonCode:
+          type: [string, "null"]
+    SubmitObservationRequest:
+      type: object
+      additionalProperties: false
+      required: [eventId, observedAt, rainfallMillimetres, sourceHash]
+      properties:
+        eventId:
+          type: string
+          minLength: 1
+        observedAt:
+          type: string
+          format: date-time
+        rainfallMillimetres:
+          type: integer
+          minimum: 0
+        sourceHash:
+          type: string
+          minLength: 1
+    ObservationDecision:
+      type: object
+      additionalProperties: false
+      required: [operationId, policyId, ledgerOperationRef, operationState]
+      properties:
+        operationId:
+          type: string
+          format: uuid
+        policyId:
+          type: string
+          format: uuid
+        ledgerOperationRef:
+          type: string
+        operationState:
+          type: string
+          enum: [PREPARED, SUBMITTED, FINALIZED, REJECTED, UNKNOWN]
+        decisionReason:
+          type: [string, "null"]
+    PolicyState:
+      type: object
+      additionalProperties: false
+      required: [policyId, policyStatus, reasonCode, productVersion, payoutCurrency, payoutAmountMinorUnits, updatedAt]
+      properties:
+        policyId:
+          type: string
+          format: uuid
+        policyStatus:
+          type: string
+        claimStatus:
+          type: [string, "null"]
+        payoutStatus:
+          type: [string, "null"]
+        reasonCode:
+          type: string
+        productVersion:
+          type: string
+        payoutCurrency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        payoutAmountMinorUnits:
+          type: integer
+          format: int64
+          minimum: 0
+        updatedAt:
+          type: string
+          format: date-time
+    PolicySummary:
+      type: object
+      additionalProperties: false
+      required: [policyId, productVersion, policyStatus, reasonCode, payoutCurrency, payoutAmountMinorUnits, updatedAt]
+      properties:
+        policyId:
+          type: string
+          format: uuid
+        productVersion:
+          type: string
+        policyStatus:
+          type: string
+        claimStatus:
+          type: [string, "null"]
+        payoutStatus:
+          type: [string, "null"]
+        reasonCode:
+          type: string
+        payoutCurrency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        payoutAmountMinorUnits:
+          type: integer
+          format: int64
+          minimum: 0
+        updatedAt:
+          type: string
+          format: date-time
+    PolicySummaryPage:
+      type: object
+      additionalProperties: false
+      required: [items, limit]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PolicySummary"
+        nextCursor:
+          type: [string, "null"]
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+    OperationsWorkItem:
+      type: object
+      additionalProperties: false
+      required: [policyId, workItemType, state, automationPaused, createdAt, updatedAt]
+      properties:
+        policyId:
+          type: string
+          format: uuid
+        workItemType:
+          type: string
+          enum: [REVIEW, PAYOUT_RETRY, AUTOMATION_PAUSED, PENDING_OPERATION]
+        state:
+          type: string
+        reasonCode:
+          type: [string, "null"]
+        automationPaused:
+          type: boolean
+        reviewId:
+          type: [string, "null"]
+          format: uuid
+        reviewState:
+          type: [string, "null"]
+        payoutState:
+          type: [string, "null"]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    OperationsWorkItemPage:
+      type: object
+      additionalProperties: false
+      required: [items, limit]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OperationsWorkItem"
+        nextCursor:
+          type: [string, "null"]
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+    PolicyTimeline:
+      type: object
+      additionalProperties: false
+      required: [policyId, entries]
+      properties:
+        policyId:
+          type: string
+          format: uuid
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/PolicyTimelineEntry"
+    PolicyTimelineEntry:
+      type: object
+      additionalProperties: false
+      required: [entryId, entryType, action, status, occurredAt]
+      properties:
+        entryId:
+          type: string
+          format: uuid
+        entryType:
+          type: string
+          enum: [LEDGER_OPERATION, PAYOUT_ATTEMPT]
+        action:
+          type: string
+          enum: [ISSUE_POLICY, SUBMIT_OBSERVATION, REQUEST_REVIEW, SUBMIT_REVIEW_DECISION, INITIATE_PAYOUT, RECORD_SETTLEMENT]
+        status:
+          type: string
+          enum: [PREPARED, SUBMITTED, FINALIZED, REJECTED, UNKNOWN, SUCCEEDED, FAILED]
+        reasonCode:
+          type: [string, "null"]
+        ledgerBackend:
+          type: [string, "null"]
+          enum: [MOCK, CANTON, GCUL, null]
+        ledgerOperationRef:
+          type: [string, "null"]
+        payoutId:
+          type: [string, "null"]
+          format: uuid
+        providerReference:
+          type: [string, "null"]
+        occurredAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: [string, "null"]
+          format: date-time
+    PolicyNotifications:
+      type: object
+      additionalProperties: false
+      required: [policyId, notifications]
+      properties:
+        policyId:
+          type: string
+          format: uuid
+        notifications:
+          type: array
+          items:
+            $ref: "#/components/schemas/PolicyNotification"
+    PolicyNotification:
+      type: object
+      additionalProperties: false
+      required: [notificationId, channels, template, message, deliveryStatus, occurredAt]
+      properties:
+        notificationId:
+          type: string
+          format: uuid
+        channels:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [SMS, WHATSAPP]
+        template:
+          type: string
+        message:
+          type: string
+        deliveryStatus:
+          type: string
+          enum: [SIMULATED_DELIVERED]
+        occurredAt:
+          type: string
+          format: date-time
+    ChangeAutomationRequest:
+      type: object
+      additionalProperties: false
+      required: [reasonHash]
+      properties:
+        reasonHash:
+          type: string
+          pattern: "^sha256:.+$"
+    PolicyAutomation:
+      type: object
+      additionalProperties: false
+      required: [policyId, paused]
+      properties:
+        policyId:
+          type: string
+          format: uuid
+        paused:
+          type: boolean
+        reasonHash:
+          type: [string, "null"]
+        changedBy:
+          type: [string, "null"]
+        updatedAt:
+          type: [string, "null"]
+          format: date-time
+    PolicyAudit:
+      type: object
+      additionalProperties: false
+      required: [policyId, events]
+      properties:
+        policyId:
+          type: string
+          format: uuid
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/PolicyAuditEvent"
+    PolicyIntegrity:
+      type: object
+      additionalProperties: false
+      required: [policyId, stablePolicyReference, issuingBackend, ledgerNetwork, contractSchemaVersion, boundAt, productVersion, productDisplayName, ruleVersion, triggerType, triggerUnit, triggerThreshold, coverStartsAt, coverEndsAt, policyStatus, reasonCode, governedStateUpdatedAt, documentCommitment, documentDigestVerified, ledgerBindingImmutable, onLedgerFields, offLedgerFields]
+      properties:
+        policyId:
+          type: string
+          format: uuid
+        stablePolicyReference:
+          type: string
+        issuingBackend:
+          type: string
+          enum: [MOCK, CANTON, GCUL]
+        ledgerNetwork:
+          type: string
+        contractSchemaVersion:
+          type: string
+        boundAt:
+          type: string
+          format: date-time
+        productVersion:
+          type: string
+        productDisplayName:
+          type: string
+        ruleVersion:
+          type: string
+        triggerType:
+          type: string
+          enum: [RAINFALL_AT_OR_ABOVE]
+        triggerUnit:
+          type: string
+        triggerThreshold:
+          type: integer
+        coverStartsAt:
+          type: string
+          format: date-time
+        coverEndsAt:
+          type: string
+          format: date-time
+        policyStatus:
+          type: string
+        claimStatus:
+          type: [string, "null"]
+        payoutStatus:
+          type: [string, "null"]
+        reasonCode:
+          type: string
+        governedStateUpdatedAt:
+          type: string
+          format: date-time
+        documentCommitment:
+          type: string
+          pattern: "^sha256:.+$"
+        documentDigestVerified:
+          type: boolean
+        latestUpdateReference:
+          type: [string, "null"]
+          format: uuid
+        latestUpdateAction:
+          type: [string, "null"]
+        latestUpdateStatus:
+          type: [string, "null"]
+        ledgerBindingImmutable:
+          type: boolean
+        onLedgerFields:
+          type: array
+          items:
+            type: string
+        offLedgerFields:
+          type: array
+          items:
+            type: string
+    PolicyAuditEvent:
+      type: object
+      additionalProperties: false
+      required: [eventId, occurredAt, correlationId, actorType, actorId, action, entityType, requestHash, outcome]
+      properties:
+        eventId:
+          type: string
+          format: uuid
+        occurredAt:
+          type: string
+          format: date-time
+        correlationId:
+          type: string
+        actorType:
+          type: string
+        actorId:
+          type: string
+        action:
+          type: string
+        entityType:
+          type: string
+        afterState:
+          type: [string, "null"]
+        reasonCode:
+          type: [string, "null"]
+        requestHash:
+          type: string
+        ledgerBackend:
+          type: [string, "null"]
+          enum: [MOCK, CANTON, GCUL, null]
+        ledgerOperationRef:
+          type: [string, "null"]
+        payoutAttemptRef:
+          type: [string, "null"]
+        outcome:
+          type: string
+    RequestReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [reasonHash]
+      properties:
+        reasonHash:
+          type: string
+          minLength: 1
+    SubmitReviewDecisionRequest:
+      type: object
+      additionalProperties: false
+      required: [approved, reasonHash]
+      properties:
+        approved:
+          type: boolean
+        reasonHash:
+          type: string
+          minLength: 1
+    ReviewOperation:
+      type: object
+      additionalProperties: false
+      required: [operationId, policyId, reviewId, ledgerOperationRef, operationState]
+      properties:
+        operationId:
+          type: string
+          format: uuid
+        policyId:
+          type: string
+          format: uuid
+        reviewId:
+          type: string
+          format: uuid
+        ledgerOperationRef:
+          type: string
+        operationState:
+          type: string
+          enum: [PREPARED, SUBMITTED, FINALIZED, REJECTED, UNKNOWN]
+        reasonCode:
+          type: [string, "null"]
+    PayoutOperation:
+      type: object
+      additionalProperties: false
+      required: [payoutId, policyId, providerStatus]
+      properties:
+        payoutId:
+          type: string
+          format: uuid
+        policyId:
+          type: string
+          format: uuid
+        providerStatus:
+          type: string
+          enum: [SUCCEEDED, FAILED, UNKNOWN]
+        settlementState:
+          type: [string, "null"]
+          enum: [PREPARED, SUBMITTED, FINALIZED, REJECTED, UNKNOWN, null]
+        settlementReason:
+          type: [string, "null"]
+    OperationsMetrics:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          policies,
+          finalizedOperations,
+          rejectedOperations,
+          pendingOperations,
+          authorizedClaims,
+          deniedClaims,
+          reviewRequests,
+          reviewDecisions,
+          payoutAttempts,
+          successfulPayouts,
+          failedPayouts,
+          duplicateRejections,
+          observationToDecisionAverageMilliseconds,
+          decisionToSettlementAverageMilliseconds,
+          uniqueObservationClaims,
+          straightThroughEligibleClaims,
+          straightThroughRateBasisPoints,
+          measuredAt,
+        ]
+      properties:
+        policies:
+          type: integer
+          format: int64
+          minimum: 0
+        finalizedOperations:
+          type: integer
+          format: int64
+          minimum: 0
+        rejectedOperations:
+          type: integer
+          format: int64
+          minimum: 0
+        pendingOperations:
+          type: integer
+          format: int64
+          minimum: 0
+        authorizedClaims:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Finalized automatic THRESHOLD_MET observation decisions (not review approvals).
+        deniedClaims:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Finalized automatic observation denials (threshold/window).
+        reviewRequests:
+          type: integer
+          format: int64
+          minimum: 0
+        reviewDecisions:
+          type: integer
+          format: int64
+          minimum: 0
+        payoutAttempts:
+          type: integer
+          format: int64
+          minimum: 0
+        successfulPayouts:
+          type: integer
+          format: int64
+          minimum: 0
+        failedPayouts:
+          type: integer
+          format: int64
+          minimum: 0
+        duplicateRejections:
+          type: integer
+          format: int64
+          minimum: 0
+        observationToDecisionAverageMilliseconds:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Average ledger finality latency for submit_observation operations.
+        decisionToSettlementAverageMilliseconds:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Average time from THRESHOLD_MET or REVIEW_APPROVED to CLAIM_SETTLED settlement.
+        uniqueObservationClaims:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Distinct policies with a finalized automatic observation decision.
+        straightThroughEligibleClaims:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Distinct policies authorized automatically via THRESHOLD_MET.
+        straightThroughRateBasisPoints:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: straightThroughEligibleClaims / uniqueObservationClaims in basis points.
+        measuredAt:
+          type: string
+          format: date-time
+    ApiError:
+      type: object
+      additionalProperties: false
+      required: [code, message, timestamp]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        timestamp:
+          type: string
+          format: date-time

@@ -1,0 +1,39 @@
+{
+  "name": "Weather Income Shield",
+  "short_name": "Weather Shield",
+  "description": "Parametric weather cover with automatic claim settlement. Synthetic prototype.",
+  "id": "/customer/quote",
+  "start_url": "/customer/quote",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f1f1f1",
+  "theme_color": "#024731",
+  "categories": ["finance", "utilities"],
+  "icons": [
+    {
+      "src": "/app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/app-icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Get cover",
+      "short_name": "Get cover",
+      "url": "/customer/quote"
+    },
+    {
+      "name": "My policies",
+      "short_name": "Policies",
+      "url": "/customer/policies"
+    }
+  ]
+}

@@ -1,0 +1,347 @@
+module SmartGI.PolicyTest where
+
+import DA.Time
+import Daml.Script
+import SmartGI.Policy
+
+policyAt : Party -> Party -> Party -> Time -> Text -> DigitalPolicyAsset
+policyAt issuer policyholder oracle now policyId = DigitalPolicyAsset with
+  issuer
+  policyholder
+  oracle = Some oracle
+  policyId
+  productVersion = "weather-income-shield@1"
+  coverStartsAt = now
+  coverEndsAt = addRelTime now (days 7)
+  locationCommitment = "location:blr-zone-1"
+  rainfallThresholdMillimetres = 50
+  payoutCapMinorUnits = 100000
+  metadataHash = "sha256:" <> policyId
+  status = Active
+  processedEventIds = Some []
+  reviewers = None
+  payoutOperator = None
+  claimDecision = None
+  decisionReason = None
+  activeReviewId = None
+  reviewVoters = None
+  processedPayoutIds = None
+  payoutStatus = None
+  settlementReferenceHash = None
+
+governedPolicyAt : Party -> Party -> Party -> [Party] -> Party -> Time -> Text -> DigitalPolicyAsset
+governedPolicyAt issuer policyholder oracle reviewers payoutOperator now policyId =
+  (policyAt issuer policyholder oracle now policyId) with
+    reviewers = Some reviewers
+    payoutOperator = Some payoutOperator
+    reviewVoters = Some []
+    processedPayoutIds = Some []
+    payoutStatus = Some NotRequested
+
+observationAt : Party -> Party -> Text -> Time -> Int -> OracleObservation
+observationAt oracle issuer eventId observedAt rainfallMillimetres = OracleObservation with
+  oracle
+  issuer
+  eventId
+  observedAt
+  locationCommitment = "location:blr-zone-1"
+  rainfallMillimetres
+  sourceHash = "sha256:" <> eventId
+
+issuePolicyWithSelectiveVisibility : Script ()
+issuePolicyWithSelectiveVisibility = script do
+  issuer <- allocateParty "Insurer"
+  policyholder <- allocateParty "Policyholder"
+  oracle <- allocateParty "Oracle"
+  outsider <- allocateParty "Outsider"
+  now <- getTime
+  let policy = policyAt issuer policyholder oracle now "policy-001"
+
+  policyCid <- submit issuer $ createCmd policy
+  issuerContracts <- query @DigitalPolicyAsset issuer
+  policyholderContracts <- query @DigitalPolicyAsset policyholder
+  oracleContracts <- query @DigitalPolicyAsset oracle
+  outsiderContracts <- query @DigitalPolicyAsset outsider
+
+  assert $ issuerContracts == [(policyCid, policy)]
+  assert $ policyholderContracts == [(policyCid, policy)]
+  assert $ null oracleContracts
+  assert $ null outsiderContracts
+
+authorizeThresholdMetAndRejectDuplicate : Script ()
+authorizeThresholdMetAndRejectDuplicate = script do
+  issuer <- allocateParty "Insurer"
+  policyholder <- allocateParty "Policyholder"
+  oracle <- allocateParty "Oracle"
+  unauthorizedOracle <- allocateParty "UnauthorizedOracle"
+  outsider <- allocateParty "Outsider"
+  now <- getTime
+  let policy = policyAt issuer policyholder oracle now "policy-authorized"
+  let observation =
+        observationAt oracle issuer "event-authorized" (addRelTime now (days 1)) 55
+
+  policyCid <- submit issuer $ createCmd policy
+  observationCid <- submit oracle $ createCmd observation
+  unauthorizedObservationCid <- submit unauthorizedOracle $ createCmd
+    (observationAt unauthorizedOracle issuer "event-unauthorized" (addRelTime now (days 1)) 55)
+
+  submitMustFail policyholder do
+    exerciseCmd policyCid EvaluateObservation with observationCid
+  submitMustFail issuer do
+    exerciseCmd policyCid EvaluateObservation with
+      observationCid = unauthorizedObservationCid
+
+  result <- submit issuer do
+    exerciseCmd policyCid EvaluateObservation with observationCid
+
+  Some updatedPolicy <- queryContractId policyholder result.policyCid
+  Some decision <- queryContractId policyholder result.decisionCid
+  outsiderPolicies <- query @DigitalPolicyAsset outsider
+  outsiderDecisions <- query @ClaimDecisionRecord outsider
+  policyholderObservations <- query @OracleObservation policyholder
+
+  assert $ updatedPolicy.status == ClaimInProgress
+  assert $ updatedPolicy.processedEventIds == Some ["event-authorized"]
+  assert $ decision.claimDecision == ClaimAuthorized
+  assert $ decision.decisionReason == ThresholdMet
+  assert $ decision.payoutAmountMinorUnits == 100000
+  assert $ null outsiderPolicies
+  assert $ null outsiderDecisions
+  assert $ null policyholderObservations
+
+  submitMustFail issuer do
+    exerciseCmd result.policyCid EvaluateObservation with observationCid
+
+denyBelowThresholdAndOutsideWindow : Script ()
+denyBelowThresholdAndOutsideWindow = script do
+  issuer <- allocateParty "Insurer"
+  policyholder <- allocateParty "Policyholder"
+  oracle <- allocateParty "Oracle"
+  now <- getTime
+
+  let belowPolicy = policyAt issuer policyholder oracle now "policy-below-threshold"
+  belowPolicyCid <- submit issuer $ createCmd belowPolicy
+  belowObservationCid <- submit oracle $ createCmd
+    (observationAt oracle issuer "event-below-threshold" (addRelTime now (days 1)) 20)
+  belowResult <- submit issuer do
+    exerciseCmd belowPolicyCid EvaluateObservation with
+      observationCid = belowObservationCid
+  Some belowUpdatedPolicy <- queryContractId policyholder belowResult.policyCid
+  Some belowDecision <- queryContractId policyholder belowResult.decisionCid
+
+  assert $ belowUpdatedPolicy.status == Active
+  assert $ belowDecision.claimDecision == ClaimDenied
+  assert $ belowDecision.decisionReason == ThresholdNotMet
+  assert $ belowDecision.payoutAmountMinorUnits == 0
+
+  let outsidePolicy = policyAt issuer policyholder oracle now "policy-outside-window"
+  outsidePolicyCid <- submit issuer $ createCmd outsidePolicy
+  outsideObservationCid <- submit oracle $ createCmd
+    (observationAt oracle issuer "event-outside-window" (addRelTime now (days 8)) 55)
+  outsideResult <- submit issuer do
+    exerciseCmd outsidePolicyCid EvaluateObservation with
+      observationCid = outsideObservationCid
+  Some outsideUpdatedPolicy <- queryContractId policyholder outsideResult.policyCid
+  Some outsideDecision <- queryContractId policyholder outsideResult.decisionCid
+
+  assert $ outsideUpdatedPolicy.status == Active
+  assert $ outsideDecision.claimDecision == ClaimDenied
+  assert $ outsideDecision.decisionReason == OutsideCoverWindow
+  assert $ outsideDecision.payoutAmountMinorUnits == 0
+
+makerCheckerReviewAndDuplicateVote : Script ()
+makerCheckerReviewAndDuplicateVote = script do
+  issuer <- allocateParty "Insurer"
+  policyholder <- allocateParty "Policyholder"
+  otherPolicyholder <- allocateParty "OtherPolicyholder"
+  oracle <- allocateParty "Oracle"
+  reviewer1 <- allocateParty "Reviewer1"
+  reviewer2 <- allocateParty "Reviewer2"
+  unauthorizedReviewer <- allocateParty "UnauthorizedReviewer"
+  payoutOperator <- allocateParty "PayoutOperator"
+  now <- getTime
+  let policy = governedPolicyAt issuer policyholder oracle [reviewer1, reviewer2] payoutOperator now "policy-review"
+
+  policyCid <- submit issuer $ createCmd policy
+  observationCid <- submit oracle $ createCmd
+    (observationAt oracle issuer "event-review" (addRelTime now (days 1)) 20)
+  denied <- submit issuer do
+    exerciseCmd policyCid EvaluateObservation with observationCid
+
+  submitMustFail otherPolicyholder do
+    exerciseCmd denied.policyCid RequestReview with
+      reviewId = "review-001"
+      reasonHash = "sha256:review-request"
+      requestedAt = addRelTime now (days 2)
+
+  review <- submit policyholder do
+    exerciseCmd denied.policyCid RequestReview with
+      reviewId = "review-001"
+      reasonHash = "sha256:review-request"
+      requestedAt = addRelTime now (days 2)
+
+  Some reviewPolicy <- queryContractId reviewer1 review.policyCid
+  Some reviewRecord <- queryContractId reviewer1 review.reviewCid
+  assert $ reviewPolicy.claimDecision == Some ManualReviewRequired
+  assert $ reviewPolicy.decisionReason == Some ManualReviewRequiredReason
+  assert $ reviewRecord.reviewId == "review-001"
+
+  submitMustFail unauthorizedReviewer do
+    exerciseCmd review.policyCid SubmitReviewDecision with
+      reviewId = "review-001"
+      reviewer = unauthorizedReviewer
+      approved = True
+      reasonHash = "sha256:unauthorized-review"
+      decidedAt = addRelTime now (days 3)
+
+  maker <- submit reviewer1 do
+    exerciseCmd review.policyCid SubmitReviewDecision with
+      reviewId = "review-001"
+      reviewer = reviewer1
+      approved = True
+      reasonHash = "sha256:maker-review"
+      decidedAt = addRelTime now (days 3)
+  Some makerPolicy <- queryContractId policyholder maker.policyCid
+  Some makerDecision <- queryContractId policyholder maker.decisionCid
+  assert $ makerPolicy.claimDecision == Some ManualReviewRequired
+  assert $ makerPolicy.decisionReason == Some ReviewApprovalRecorded
+  assert $ makerPolicy.reviewVoters == Some [reviewer1]
+  assert $ makerDecision.decisionReason == ReviewApprovalRecorded
+
+  submitMustFail reviewer1 do
+    exerciseCmd maker.policyCid SubmitReviewDecision with
+      reviewId = "review-001"
+      reviewer = reviewer1
+      approved = True
+      reasonHash = "sha256:duplicate-maker-review"
+      decidedAt = addRelTime now (days 3)
+
+  checker <- submit reviewer2 do
+    exerciseCmd maker.policyCid SubmitReviewDecision with
+      reviewId = "review-001"
+      reviewer = reviewer2
+      approved = True
+      reasonHash = "sha256:checker-review"
+      decidedAt = addRelTime now (days 3)
+  Some approvedPolicy <- queryContractId policyholder checker.policyCid
+  Some checkerDecision <- queryContractId policyholder checker.decisionCid
+  assert $ approvedPolicy.status == ClaimInProgress
+  assert $ approvedPolicy.claimDecision == Some ReviewApproved
+  assert $ approvedPolicy.decisionReason == Some ReviewApprovedReason
+  assert $ approvedPolicy.activeReviewId == None
+  assert $ checkerDecision.claimDecision == ReviewApproved
+
+  reviewedSettlement <- submit payoutOperator do
+    exerciseCmd checker.policyCid RecordSettlement with
+      payoutId = "payout-reviewed-success"
+      operator = payoutOperator
+      succeeded = True
+      referenceHash = "sha256:payout-reviewed-success"
+      recordedAt = addRelTime now (days 4)
+  Some reviewedSettledPolicy <- queryContractId policyholder reviewedSettlement.policyCid
+  assert $ reviewedSettledPolicy.status == Claimed
+  assert $ reviewedSettledPolicy.claimDecision == Some ReviewApproved
+  assert $ reviewedSettledPolicy.payoutStatus == Some ClaimSettled
+
+reviewDenialClosesPendingReview : Script ()
+reviewDenialClosesPendingReview = script do
+  issuer <- allocateParty "Insurer"
+  policyholder <- allocateParty "Policyholder"
+  oracle <- allocateParty "Oracle"
+  reviewer1 <- allocateParty "Reviewer1"
+  reviewer2 <- allocateParty "Reviewer2"
+  payoutOperator <- allocateParty "PayoutOperator"
+  now <- getTime
+  let policy = governedPolicyAt issuer policyholder oracle [reviewer1, reviewer2] payoutOperator now "policy-review-denied"
+
+  policyCid <- submit issuer $ createCmd policy
+  observationCid <- submit oracle $ createCmd
+    (observationAt oracle issuer "event-review-denied" (addRelTime now (days 1)) 20)
+  denied <- submit issuer do
+    exerciseCmd policyCid EvaluateObservation with observationCid
+  review <- submit policyholder do
+    exerciseCmd denied.policyCid RequestReview with
+      reviewId = "review-denied"
+      reasonHash = "sha256:review-denied-request"
+      requestedAt = addRelTime now (days 2)
+  rejected <- submit reviewer1 do
+    exerciseCmd review.policyCid SubmitReviewDecision with
+      reviewId = "review-denied"
+      reviewer = reviewer1
+      approved = False
+      reasonHash = "sha256:review-denied-decision"
+      decidedAt = addRelTime now (days 3)
+
+  Some rejectedPolicy <- queryContractId policyholder rejected.policyCid
+  Some rejectedDecision <- queryContractId policyholder rejected.decisionCid
+  assert $ rejectedPolicy.status == Active
+  assert $ rejectedPolicy.claimDecision == Some ReviewDenied
+  assert $ rejectedPolicy.decisionReason == Some ReviewDeniedReason
+  assert $ rejectedPolicy.activeReviewId == None
+  assert $ rejectedDecision.claimDecision == ReviewDenied
+
+payoutFailureRetryAndDuplicateProtection : Script ()
+payoutFailureRetryAndDuplicateProtection = script do
+  issuer <- allocateParty "Insurer"
+  policyholder <- allocateParty "Policyholder"
+  oracle <- allocateParty "Oracle"
+  reviewer1 <- allocateParty "Reviewer1"
+  reviewer2 <- allocateParty "Reviewer2"
+  payoutOperator <- allocateParty "PayoutOperator"
+  unauthorizedOperator <- allocateParty "UnauthorizedOperator"
+  now <- getTime
+  let policy = governedPolicyAt issuer policyholder oracle [reviewer1, reviewer2] payoutOperator now "policy-settlement"
+
+  policyCid <- submit issuer $ createCmd policy
+  observationCid <- submit oracle $ createCmd
+    (observationAt oracle issuer "event-settlement" (addRelTime now (days 1)) 55)
+  authorized <- submit issuer do
+    exerciseCmd policyCid EvaluateObservation with observationCid
+
+  submitMustFail unauthorizedOperator do
+    exerciseCmd authorized.policyCid RecordSettlement with
+      payoutId = "payout-unauthorized"
+      operator = unauthorizedOperator
+      succeeded = True
+      referenceHash = "sha256:payout-unauthorized"
+      recordedAt = addRelTime now (days 2)
+
+  failed <- submit payoutOperator do
+    exerciseCmd authorized.policyCid RecordSettlement with
+      payoutId = "payout-failed"
+      operator = payoutOperator
+      succeeded = False
+      referenceHash = "sha256:payout-failed"
+      recordedAt = addRelTime now (days 2)
+  Some failedPolicy <- queryContractId policyholder failed.policyCid
+  Some failedSettlement <- queryContractId policyholder failed.settlementCid
+  assert $ failedPolicy.status == ClaimInProgress
+  assert $ failedPolicy.claimDecision == Some ClaimAuthorized
+  assert $ failedPolicy.payoutStatus == Some PayoutFailed
+  assert $ failedPolicy.decisionReason == Some PayoutFailedReason
+  assert $ failedSettlement.payoutStatus == PayoutFailed
+
+  submitMustFail payoutOperator do
+    exerciseCmd failed.policyCid RecordSettlement with
+      payoutId = "payout-failed"
+      operator = payoutOperator
+      succeeded = False
+      referenceHash = "sha256:payout-failed-replay"
+      recordedAt = addRelTime now (days 2)
+
+  settled <- submit payoutOperator do
+    exerciseCmd failed.policyCid RecordSettlement with
+      payoutId = "payout-success"
+      operator = payoutOperator
+      succeeded = True
+      referenceHash = "sha256:payout-success"
+      recordedAt = addRelTime now (days 3)
+  Some settledPolicy <- queryContractId policyholder settled.policyCid
+  Some settledRecord <- queryContractId policyholder settled.settlementCid
+  assert $ settledPolicy.status == Claimed
+  assert $ settledPolicy.claimDecision == Some ClaimAuthorized
+  assert $ settledPolicy.payoutStatus == Some ClaimSettled
+  assert $ settledPolicy.decisionReason == Some ClaimSettledReason
+  assert $ settledPolicy.processedPayoutIds == Some ["payout-success", "payout-failed"]
+  assert $ settledPolicy.settlementReferenceHash == Some "sha256:payout-success"
+  assert $ settledRecord.payoutStatus == ClaimSettled

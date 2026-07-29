@@ -1,0 +1,74 @@
+spring:
+  application:
+    name: smart-gi-claims-worker
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/smartgi}
+    username: ${DATABASE_USERNAME:smartgi_app}
+    password: ${DATABASE_PASSWORD:local-app-change-me}
+    hikari:
+      maximum-pool-size: ${DATABASE_MAX_POOL_SIZE:5}
+      minimum-idle: ${DATABASE_MIN_IDLE:1}
+      connection-timeout: 5000
+  flyway:
+    enabled: false
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+smartgi:
+  reconciliation:
+    enabled: ${RECONCILIATION_ENABLED:false}
+    consumer-name: ${RECONCILIATION_CONSUMER_NAME:canton-operation-reconciliation}
+    interval: ${RECONCILIATION_INTERVAL:5s}
+    maximum-batches: ${RECONCILIATION_MAXIMUM_BATCHES:10}
+  canton:
+    host: ${CANTON_LEDGER_API_HOST:canton}
+    port: ${CANTON_LEDGER_API_PORT:5011}
+    application-id: ${CANTON_APPLICATION_ID:smart-gi-claims-worker}
+    package-id: ${CANTON_POLICY_PACKAGE_ID:}
+    reader-party: ${CANTON_READER_PARTY:}
+    timeout: ${CANTON_COMMAND_TIMEOUT:30s}
+
+server:
+  port: ${WORKER_MANAGEMENT_PORT:8081}
+  shutdown: graceful
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  health:
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true
+  info:
+    env:
+      enabled: true
+
+info:
+  application:
+    name: ${spring.application.name}
+    version: "@project.version@"
+
+logging:
+  level:
+    root: ${LOG_LEVEL:INFO}
+  structured:
+    format:
+      console: ${LOG_FORMAT:ecs}
+
+otel:
+  sdk:
+    disabled: ${OTEL_SDK_DISABLED:true}
+  service:
+    name: ${OTEL_SERVICE_NAME:${spring.application.name}}
+  exporter:
+    otlp:
+      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://otel-collector:4318}
+      protocol: ${OTEL_EXPORTER_OTLP_PROTOCOL:http/protobuf}

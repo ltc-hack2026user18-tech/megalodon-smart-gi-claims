@@ -1,0 +1,26 @@
+{
+  "artifact": "fallback-exception-walkthrough.webm",
+  "capturedAt": "2026-07-29T00:00:00Z",
+  "sourceTest": "apps/web/tests/e2e/exception-flow.spec.ts",
+  "testResult": "1 passed in 38.0 seconds",
+  "container": "WebM",
+  "codec": "VP8",
+  "width": 800,
+  "height": 450,
+  "framesPerSecond": 25,
+  "durationSeconds": 36.08,
+  "sizeBytes": 1280762,
+  "sha256": "e90791e5a43930e2a7286ba13c62297caae1aa1f1bd31f9b07fcca02ae340cce",
+  "replayedAt": "2026-07-29T00:00:00Z",
+  "replayValidation": "ffmpeg decoded the complete artifact with no errors and ffprobe reported a 36.08 second duration",
+  "visibleStates": [
+    "below-threshold denial with the rainfall gauge showing 32 mm against a 50 mm trigger",
+    "customer review request",
+    "maker-checker review",
+    "duplicate reviewer rejection",
+    "automation pause and resume",
+    "payout failure and retry",
+    "customer settlement",
+    "tokenisation flow: document commitment, governed asset, ledger binding, and the on-ledger versus never-on-ledger split"
+  ]
+}

@@ -1,0 +1,10 @@
+package com.smartgiclaims.domain;
+
+public enum ClaimStatus {
+  OBSERVATION_RECEIVED,
+  CLAIM_AUTHORIZED,
+  CLAIM_DENIED,
+  MANUAL_REVIEW_REQUIRED,
+  REVIEW_APPROVED,
+  REVIEW_DENIED
+}

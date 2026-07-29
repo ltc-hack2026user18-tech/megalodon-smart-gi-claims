@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Smart GI Claims OpenTelemetry Collector Configuration",
+  "type": "object",
+  "required": ["receivers", "processors", "exporters", "service"],
+  "properties": {
+    "receivers": { "type": "object" },
+    "processors": { "type": "object" },
+    "exporters": { "type": "object" },
+    "extensions": { "type": "object" },
+    "service": {
+      "type": "object",
+      "required": ["pipelines"],
+      "properties": {
+        "extensions": { "type": "array", "items": { "type": "string" } },
+        "pipelines": { "type": "object" }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": false
+}

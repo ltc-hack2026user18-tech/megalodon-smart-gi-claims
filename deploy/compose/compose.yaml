@@ -1,0 +1,218 @@
+name: smart-gi-claims
+
+services:
+  test:
+    profiles: ["test"]
+    image: maven:3.9.11-eclipse-temurin-21
+    working_dir: /workspace
+    command: ["sh", "./mvnw", "-B", "-ntp", "verify"]
+    environment:
+      TESTCONTAINERS_HOST_OVERRIDE: host.docker.internal
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ../..:/workspace
+      - maven-cache:/root/.m2
+      - dpm-cache:/root/.dpm
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  postgres:
+    image: postgres:16.9-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-smartgi}
+      POSTGRES_USER: ${POSTGRES_ADMIN_USERNAME:-smartgi_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-local-admin-change-me}
+      SMARTGI_MIGRATOR_PASSWORD: ${DATABASE_MIGRATION_PASSWORD:-local-migrator-change-me}
+      SMARTGI_APP_PASSWORD: ${DATABASE_PASSWORD:-local-app-change-me}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    restart: unless-stopped
+
+  migrate:
+    image: smart-gi-claims/migrations:local
+    build:
+      context: ../..
+      dockerfile: deploy/docker/application.Dockerfile
+      args:
+        MODULE: apps/migrations
+        ARTIFACT: smart-gi-claims-migrations
+    environment:
+      DATABASE_MIGRATION_URL: ${DATABASE_MIGRATION_URL:-jdbc:postgresql://postgres:5432/smartgi}
+      DATABASE_MIGRATION_USERNAME: ${DATABASE_MIGRATION_USERNAME:-smartgi_migrator}
+      DATABASE_MIGRATION_PASSWORD: ${DATABASE_MIGRATION_PASSWORD:-local-migrator-change-me}
+      LOG_FORMAT: ${LOG_FORMAT:-ecs}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    image: smart-gi-claims/api:local
+    build:
+      context: ../..
+      dockerfile: deploy/docker/application.Dockerfile
+      args:
+        MODULE: apps/api
+        ARTIFACT: smart-gi-claims-api
+    environment:
+      API_PORT: 8080
+      AUTH_MODE: ${AUTH_MODE:-development}
+      LOG_FORMAT: ${LOG_FORMAT:-ecs}
+      DATABASE_URL: ${DATABASE_URL:-jdbc:postgresql://postgres:5432/smartgi}
+      DATABASE_USERNAME: ${DATABASE_USERNAME:-smartgi_app}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-local-app-change-me}
+      LEDGER_DEFAULT_BACKEND: ${LEDGER_DEFAULT_BACKEND:-mock}
+      LEDGER_NETWORK: ${LEDGER_NETWORK:-local}
+      LEDGER_CONTRACT_SCHEMA_VERSION: ${LEDGER_CONTRACT_SCHEMA_VERSION:-1}
+      LEDGER_ISSUER_REF: ${LEDGER_ISSUER_REF:-insurer:weather-income-shield}
+      LEDGER_ORACLE_REF: ${LEDGER_ORACLE_REF:-oracle:weather-simulator}
+      LEDGER_REVIEWER_REFS: ${LEDGER_REVIEWER_REFS:-reviewer:maker,reviewer:checker}
+      LEDGER_PAYOUT_OPERATOR_REF: ${LEDGER_PAYOUT_OPERATOR_REF:-payout:operator}
+      CANTON_ADAPTER_ENABLED: ${CANTON_ADAPTER_ENABLED:-false}
+      CANTON_LEDGER_API_HOST: ${CANTON_LEDGER_API_HOST:-canton}
+      CANTON_LEDGER_API_PORT: ${CANTON_LEDGER_API_PORT:-5011}
+      CANTON_APPLICATION_ID: ${CANTON_APPLICATION_ID:-smart-gi-claims-api}
+      CANTON_POLICY_PACKAGE_ID: ${CANTON_POLICY_PACKAGE_ID:-}
+      CANTON_COMMAND_TIMEOUT: ${CANTON_COMMAND_TIMEOUT:-30s}
+      CANTON_POLICYHOLDER_REF: ${CANTON_POLICYHOLDER_REF:-customer:synthetic-001}
+      CANTON_ISSUER_PARTY: ${CANTON_ISSUER_PARTY:-}
+      CANTON_POLICYHOLDER_PARTY: ${CANTON_POLICYHOLDER_PARTY:-}
+      CANTON_ORACLE_PARTY: ${CANTON_ORACLE_PARTY:-}
+      CANTON_REVIEWER_PARTIES: ${CANTON_REVIEWER_PARTIES:-}
+      CANTON_PAYOUT_OPERATOR_PARTY: ${CANTON_PAYOUT_OPERATOR_PARTY:-}
+      PAYOUT_MOCK_OUTCOMES: ${PAYOUT_MOCK_OUTCOMES:-FAILED,SUCCEEDED}
+      QUOTE_VALIDITY: ${QUOTE_VALIDITY:-15m}
+      ORACLE_BACKEND: ${ORACLE_BACKEND:-simulator}
+      ORACLE_SIMULATED_RAINFALL_MILLIMETRES: ${ORACLE_SIMULATED_RAINFALL_MILLIMETRES:-55}
+      OPEN_METEO_BASE_URL: ${OPEN_METEO_BASE_URL:-https://api.open-meteo.com/v1/forecast}
+      ORACLE_TIMEOUT: ${ORACLE_TIMEOUT:-10s}
+      OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-true}
+      OTEL_SERVICE_NAME: smart-gi-claims-api
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
+      OTEL_EXPORTER_OTLP_PROTOCOL: ${OTEL_EXPORTER_OTLP_PROTOCOL:-http/protobuf}
+      OTEL_TRACES_SAMPLER: ${OTEL_TRACES_SAMPLER:-parentbased_traceidratio}
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1.0}
+    ports:
+      - "${API_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/actuator/health/liveness"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  worker:
+    image: smart-gi-claims/worker:local
+    build:
+      context: ../..
+      dockerfile: deploy/docker/application.Dockerfile
+      args:
+        MODULE: apps/worker
+        ARTIFACT: smart-gi-claims-worker
+    environment:
+      WORKER_MANAGEMENT_PORT: 8081
+      LOG_FORMAT: ${LOG_FORMAT:-ecs}
+      DATABASE_URL: ${DATABASE_URL:-jdbc:postgresql://postgres:5432/smartgi}
+      DATABASE_USERNAME: ${DATABASE_USERNAME:-smartgi_app}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-local-app-change-me}
+      RECONCILIATION_ENABLED: ${RECONCILIATION_ENABLED:-false}
+      RECONCILIATION_CONSUMER_NAME: ${RECONCILIATION_CONSUMER_NAME:-canton-operation-reconciliation}
+      RECONCILIATION_INTERVAL: ${RECONCILIATION_INTERVAL:-5s}
+      RECONCILIATION_MAXIMUM_BATCHES: ${RECONCILIATION_MAXIMUM_BATCHES:-10}
+      CANTON_LEDGER_API_HOST: ${CANTON_LEDGER_API_HOST:-canton}
+      CANTON_LEDGER_API_PORT: ${CANTON_LEDGER_API_PORT:-5011}
+      CANTON_APPLICATION_ID: ${CANTON_WORKER_APPLICATION_ID:-smart-gi-claims-worker}
+      CANTON_POLICY_PACKAGE_ID: ${CANTON_POLICY_PACKAGE_ID:-}
+      CANTON_READER_PARTY: ${CANTON_READER_PARTY:-}
+      CANTON_COMMAND_TIMEOUT: ${CANTON_COMMAND_TIMEOUT:-30s}
+      OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-true}
+      OTEL_SERVICE_NAME: smart-gi-claims-worker
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
+      OTEL_EXPORTER_OTLP_PROTOCOL: ${OTEL_EXPORTER_OTLP_PROTOCOL:-http/protobuf}
+      OTEL_TRACES_SAMPLER: ${OTEL_TRACES_SAMPLER:-parentbased_traceidratio}
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1.0}
+    ports:
+      - "${WORKER_MANAGEMENT_PORT:-8081}:8081"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8081/actuator/health/liveness"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  otel-collector:
+    profiles: ["observability"]
+    image: otel/opentelemetry-collector-contrib@sha256:1ab0baba0ee3695d823c46653d8a6e8894896e668ce8bd7ebe002e948d827bc7
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ../observability/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "${OTEL_GRPC_PORT:-4317}:4317"
+      - "${OTEL_HTTP_PORT:-4318}:4318"
+      - "${OTEL_HEALTH_PORT:-13133}:13133"
+    restart: unless-stopped
+
+  canton-postgres:
+    profiles: ["canton"]
+    image: postgres:16.14-alpine
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: ${CANTON_DATABASE_USERNAME:-canton}
+      POSTGRES_PASSWORD: ${CANTON_DATABASE_PASSWORD:-local-canton-change-me}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - canton-postgres-data:/var/lib/postgresql/data
+      - ../canton/postgres/init:/docker-entrypoint-initdb.d:ro
+    restart: unless-stopped
+
+  canton:
+    profiles: ["canton"]
+    image: europe-docker.pkg.dev/da-images/public/docker/canton-base@sha256:34fd5d1f134266bafb41f7449b519c45b5c76b4b2231f1fc508e536c0746c441
+    environment:
+      LOG_LEVEL_STDOUT: ${CANTON_LOG_LEVEL:-INFO}
+      LOG_LEVEL_CANTON: ${CANTON_LOG_LEVEL:-INFO}
+      CANTON_DATABASE_USERNAME: ${CANTON_DATABASE_USERNAME:-canton}
+      CANTON_DATABASE_PASSWORD: ${CANTON_DATABASE_PASSWORD:-local-canton-change-me}
+    volumes:
+      - ../canton/canton.conf:/app/app.conf:ro
+      - ../canton/bootstrap.sc:/app/bootstrap.sc:ro
+    ports:
+      - "${CANTON_LEDGER_API_PORT:-5011}:5011"
+      - "${CANTON_ADMIN_API_PORT:-5012}:5012"
+      - "${CANTON_HTTP_LEDGER_API_PORT:-5013}:5013"
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/smartgi-canton-ready || exit 1; grpc-health-probe -addr=:5011"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 30s
+    depends_on:
+      canton-postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  canton-postgres-data:
+  maven-cache:
+  dpm-cache:
